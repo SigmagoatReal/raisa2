@@ -250,7 +250,8 @@
     let enabled = true;
     let bgm = null;
     let bgmStarted = false;
-    const BGM_VOLUME = 0.28;
+    let bgmReady = false;
+    const BGM_VOLUME = 0.45;
 
     function getCtx() {
       if (!ctx) {
@@ -269,27 +270,71 @@
     function initBgm() {
       if (bgm) return bgm;
       bgm = document.getElementById("bgm");
-      if (bgm) bgm.volume = BGM_VOLUME;
+      if (!bgm) return null;
+
+      bgm.volume = BGM_VOLUME;
+      bgm.muted = false;
+
+      const markReady = () => {
+        bgmReady = true;
+      };
+
+      bgm.addEventListener("canplaythrough", markReady, { once: true });
+      bgm.addEventListener("loadeddata", markReady, { once: true });
+
+      if (bgm.error) {
+        console.warn("[Tombol Gabut] BGM gagal dimuat:", bgm.error);
+      }
+
+      bgm.load();
       return bgm;
     }
 
     async function startBgm() {
       const audio = initBgm();
-      if (!audio || !enabled) return;
+      if (!audio || !enabled) return false;
+
+      audio.volume = BGM_VOLUME;
+      audio.muted = false;
+
+      if (!bgmReady && audio.readyState < 2) {
+        await new Promise((resolve) => {
+          const done = () => {
+            bgmReady = true;
+            resolve();
+          };
+          audio.addEventListener("canplaythrough", done, { once: true });
+          audio.addEventListener("loadeddata", done, { once: true });
+          setTimeout(done, 1200);
+        });
+      }
+
       try {
         await audio.play();
         bgmStarted = true;
-      } catch (_) { /* blocked until gesture */ }
+        return true;
+      } catch (err) {
+        console.warn("[Tombol Gabut] BGM belum bisa diputar:", err.message);
+        return false;
+      }
     }
 
     function syncBgm() {
       const audio = initBgm();
       if (!audio) return;
+
       if (!enabled) {
-        if (!audio.paused) audio.pause();
+        audio.pause();
         return;
       }
-      if (bgmStarted) audio.play().catch(() => {});
+
+      if (bgmStarted || bgmReady) {
+        audio.volume = BGM_VOLUME;
+        audio.muted = false;
+        audio.play().then(() => {
+          bgmStarted = true;
+        }).catch(() => {});
+      }
     }
 
     function tone(freq, duration, type = "sine", gain = 0.08, when = 0) {
@@ -332,7 +377,10 @@
         return enabled;
       },
       isEnabled() { return enabled; },
-      onUserInteract() { resume(); startBgm(); },
+      onUserInteract() {
+        resume();
+        startBgm();
+      },
     };
   })();
 
@@ -698,11 +746,19 @@
     els.dontBtn.addEventListener("click", onDontClick);
 
     els.soundToggle.addEventListener("click", () => {
-      Sound.onUserInteract();
-      Sound.setEnabled(!Sound.isEnabled());
+      const willEnable = !Sound.isEnabled();
+      Sound.setEnabled(willEnable);
+      if (willEnable) Sound.onUserInteract();
       syncSoundUI();
       if (Sound.isEnabled()) Sound.pop();
     });
+
+    // Pastikan BGM jalan setelah interaksi pertama (klik/tap di mana saja)
+    const bootAudio = () => {
+      Sound.onUserInteract();
+    };
+    document.addEventListener("pointerdown", bootAudio, { once: true });
+    document.addEventListener("keydown", bootAudio, { once: true });
 
     els.secretClose.addEventListener("click", () => {
       els.secretModal.hidden = true;
